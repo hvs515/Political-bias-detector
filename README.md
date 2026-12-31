@@ -1,436 +1,182 @@
 # Political Bias Detector
-In a world where Bias is probably the most important meteric when making any decision ,Political Bias shapes how you think about the future of your country .
-This project is a  comprehensive classical machine learning system to classify news articles into 5 political bias categories: **Far-Left**, **Left**, **Center**, **Right**, and **Far-Right**.
 
-## Project Overview
+Political bias in the news shapes how people think about their country's future. This project classifies English news text as **far-left, left, center, right or far-right** using classical machine learning: TF-IDF, 34 hand-crafted features and a soft-voting ensemble. It can also ask Google Gemini for a second opinion.
 
-This project uses classical machine learning (no transformers) with sophisticated feature engineering to detect political bias in text. It combines:
+> **The models are trained on synthetic text, not real news.** The code and the pipeline work, but the scores below say nothing about accuracy on real articles. See [What the scores mean](#what-the-scores-mean).
 
-- **TF-IDF features** for vocabulary analysis
-- **Political lexicon features** for biased language detection  
-- **Sentiment analysis** using VADER
-- **Stylistic features** (punctuation, pronoun usage, hedging)
-- **Named entity recognition** to identify politically-aligned entities
-- **Readability metrics** for text complexity analysis
+## How it works
 
-The system trains 5 complementary models and uses a soft voting ensemble for final predictions.
-
-## Features
-
-### 1. Feature Engineering (6 types)
-
-#### TF-IDF Features
-- Unigrams and bigrams
-- 5,000 maximum features with sublinear TF scaling
-- Min document frequency: 2, Max: 0.85
-
-#### Political Lexicon Features
-- **Left lexicon**: progressive, systemic, marginalized, equity, climate crisis, etc.
-- **Right lexicon**: illegal alien, radical left, deep state, free market, etc.
-- **Loaded words**: regime, radical, extreme, dangerous, crisis, invasion, etc.
-- Outputs: counts, ratios, net lean score
-
-#### Sentiment Features
-- VADER sentiment polarity (positive, negative, neutral, compound)
-- Sentence-level sentiment variance
-- Sentiment range across article
-
-#### Stylistic Features
-- Average sentence and word length
-- Hedge word ratio (allegedly, reportedly, suggests)
-- Certainty word ratio (definitely, clearly, obviously)
-- First/third person pronoun ratios
-- Punctuation ratios (exclamation, question, quotes)
-- Certainty-to-hedge ratio
-
-#### Named Entity Features  
-- Person, Organization, Location entity counts (normalized)
-- Left/Right-leaning entity hits (Biden, Trump, CNN, Fox News, etc.)
-- Entity lean score
-
-#### Readability Features
-- Flesch Reading Ease
-- Flesch-Kincaid Grade Level
-- Gunning Fog Index
-- SMOG Index
-- Automated Readability Index
-
-### 2. Classification Models
-
-1. **Logistic Regression** - Fast, interpretable baseline
-2. **LinearSVC + Calibration** - SVM with probability calibration
-3. **Multinomial Naive Bayes** - Probabilistic text classifier
-4. **XGBoost** - Gradient boosted tree ensemble
-5. **Soft Voting Ensemble** - Weighted combination (weights: 3, 4, 1, 3)
-
-## Installation
-
-### Prerequisites
-- Python 3.8+
-- pip or conda
-
-### Setup
-
-1. Clone/navigate to the project directory:
-```bash
-cd political-bias-detector
+```
+text → TF-IDF (1,032 terms) ──┐
+     → 34 hand-crafted values ┴→ Logistic Regression ─┐
+                               → Linear SVM ──────────┼→ weighted average → label + confidence
+                               → XGBoost ─────────────┘
 ```
 
-2. Create and activate virtual environment (optional but recommended):
+### Features
+
+| Group | Count | What it measures |
+|---|---|---|
+| TF-IDF | 1,032 | Words and word pairs found in at least 2 texts and at most 85% of them (capped at 5,000) |
+| Political lexicon | 7 | Counts and ratios of left-leaning, right-leaning and loaded terms, plus a net lean score |
+| Sentiment (VADER) | 6 | Overall polarity, and how much it varies between sentences |
+| Style | 10 | Sentence and word length, hedging and certainty words, pronouns, punctuation |
+| Named entities (spaCy) | 6 | People, organisations and places, plus mentions of left- or right-associated names |
+| Readability | 5 | Flesch, Flesch-Kincaid, Gunning Fog, SMOG and ARI scores |
+
+The hand-crafted values are scaled with `MaxAbsScaler` and joined to the TF-IDF matrix, giving 1,066 features per text.
+
+### Models
+
+| Model | Settings | Weight in the ensemble |
+|---|---|---|
+| Logistic Regression | C=1.0, balanced classes | 3 |
+| Linear SVM, calibrated to give probabilities | C=1.0, balanced classes | 4 |
+| XGBoost | 200 trees, learning rate 0.1 | 3 |
+| Multinomial Naive Bayes | alpha=0.1, TF-IDF only | Not included |
+
+The ensemble averages the three models' probabilities using those weights. Naive Bayes is trained for comparison only: it uses just the TF-IDF columns, so it can't share the ensemble's input.
+
+## Setup
+
+Use Python 3.11. The pinned NumPy version doesn't install on Python 3.12 or later.
+
 ```bash
+git clone https://github.com/hvs515/Political-bias-detector.git
+cd Political-bias-detector
 python -m venv venv
-source venv/Scripts/activate  # On Windows: venv\Scripts\activate
-```
-
-3. Install dependencies:
-```bash
-pip install -r requirements.txt
-```
-
-4. Download required spacy model:
-```bash
+source venv/bin/activate          # Windows: venv\Scripts\activate
+pip install -r requirements.txt "click<8.2"
 python -m spacy download en_core_web_sm
-```
-
-## Usage
-
-### Training
-
-Train all 5 models on the dataset:
-
-```bash
 python src/train.py
 ```
 
-This will:
-- Generate synthetic dataset (if no real dataset available) with 500 articles
-- Extract comprehensive features from all articles
-- Train all 5 models
-- Save trained models to `models/` directory
+- `"click<8.2"` is needed because newer versions break `spacy download` with the pinned spaCy.
+- **Don't skip the training step.** The model files in `models/` were saved with different library versions and don't load with the pinned ones. Training takes about 10 seconds and replaces them.
 
-**Output:**
-- `models/logistic_regression.pkl`
-- `models/linear_svc.pkl`
-- `models/multinomial_nb.pkl`
-- `models/xgboost.pkl`
-- `models/voting_ensemble.pkl`
-- `models/feature_extractor.pkl`
-- `models/label_encoder.pkl`
+## Usage
 
-### Evaluation
+Run these from the project root.
 
-Run stratified 5-fold cross-validation on all models:
-
-```bash
-python src/evaluate.py
-```
-
-This will:
-- Perform 5-fold cross-validation on each model
-- Generate confusion matrix for the ensemble (saved as `models/confusion_matrix.png`)
-- Print top 20 predictive TF-IDF features per class
-- Compare all models in a summary table
-- Print detailed classification reports
-
-### Prediction
-
-Classify individual articles:
-
-#### Using command line with text:
 ```bash
 python src/predict.py --text "Your article text here"
-```
-
-#### Using command line with file:
-```bash
 python src/predict.py --file path/to/article.txt
+python src/predict.py --file path/to/article.txt --threshold 0.6
 ```
 
-#### Optional arguments:
-```bash
-python src/predict.py --text "..." --threshold 0.6 --model-dir models
-```
+If the highest probability is below the threshold (0.5 by default), the prediction is `UNCERTAIN`. Texts under 100 words get a warning.
 
-**Example Output:**
+For example, this text:
+
+> The government must secure our borders immediately and stop the invasion of illegal aliens destroying our great nation.
+
+gives this result (numbers rounded):
+
 ```json
 {
-  "prediction": "RIGHT",
-  "confidence": 0.81,
+  "prediction": "FAR_RIGHT",
+  "confidence": 0.678,
   "uncertain": false,
   "breakdown": {
-    "FAR_LEFT": 0.02,
-    "LEFT": 0.07,
-    "CENTER": 0.10,
-    "RIGHT": 0.81,
-    "FAR_RIGHT": 0.00
+    "CENTER": 0.000,
+    "FAR_LEFT": 0.007,
+    "FAR_RIGHT": 0.678,
+    "LEFT": 0.025,
+    "RIGHT": 0.289
   },
-  "warning": null
+  "warning": "Article is short (18 words). Prediction may be less reliable."
 }
 ```
 
-#### LLM second opinion (Google Gemini):
-Compare the ML ensemble with an LLM classification. Create a `.env` file in the project root containing your Gemini API key:
+**From Python:**
+
+```python
+import sys
+sys.path.insert(0, "src")
+
+from predict import BiasPredictor
+
+predictor = BiasPredictor()
+result = predictor.predict("Your article text here", confidence_threshold=0.5)
+print(result["prediction"], result["confidence"])
+```
+
+**Second opinion from Gemini:** put your API key in a `.env` file in the project root:
+
 ```
 GEM_API=your-gemini-api-key
 ```
-Then add `--llm` to any prediction, or run the LLM on its own:
+
+Then add `--llm` to any prediction, or run Gemini on its own:
+
 ```bash
 python src/predict.py --llm --text "Your article text here"
 python src/llm_predict.py --file path/to/article.txt
 ```
-The result gains an `"llm"` field with Gemini's `prediction`, `confidence` and `explanation`. If a Gemini model is overloaded, the next model in `MODELS` (see `src/llm_predict.py`) is tried.
 
-#### Programmatic usage:
-```python
-from src.predict import BiasPredictor
+The result gains an `llm` field with Gemini's prediction, confidence and explanation. If one Gemini model is unavailable, the next one in `MODELS` (in `src/llm_predict.py`) is tried.
 
-predictor = BiasPredictor()
-result = predictor.predict("article text here", confidence_threshold=0.5)
-print(result)
-```
-
-### Testing
-
-Run unit tests to verify feature extraction and prediction:
+**Evaluation and tests:**
 
 ```bash
-pytest tests/test_features.py -v
+python src/evaluate.py      # 5-fold cross-validation, confusion matrix, top terms per class
+python -m pytest tests -v
 ```
 
-Tests cover:
-- TF-IDF feature extraction
-- Lexicon feature detection
-- Sentiment feature ranges
-- Stylistic feature extraction
-- Named entity features
-- Readability metrics
-- Prediction output structure
-- Confidence scoring
-- Probability calibration
+## Results
 
-## Project Structure
+Stratified 5-fold cross-validation on the 500 synthetic texts. F1-macro equals accuracy to the precision shown.
+
+| Model | Accuracy |
+|---|---|
+| Logistic Regression | 99.8% ± 0.4 |
+| Linear SVM | 100% |
+| Multinomial Naive Bayes | 100% |
+| XGBoost | 99.6% ± 0.5 |
+| **Ensemble** | **100%** |
+
+### What the scores mean
+
+Near-perfect scores here come from how the data was made, not from the models having learned to detect bias:
+
+- **The classes are separable by design.** `src/preprocess.py` builds each text from a topic sentence, 4 to 7 phrases from that class's own list, and fixed filler text. No phrase appears in more than one list, so spotting the phrases is enough.
+- **The lexicon overlaps with those lists.** It contains all 16 phrases used to build the RIGHT texts and matches 15 of the 16 used for FAR_LEFT, so those features nearly give the label away.
+- **There is some leakage.** The TF-IDF vocabulary and the scaler are fitted on all 500 texts before cross-validation. The per-class scores and the confusion matrix are computed on the training data.
+
+Neutral text shows the gap. Two sentences reporting that a central bank had left interest rates unchanged were labelled `LEFT` with 51% confidence.
+
+### Next steps
+
+1. Train and test on real articles with bias labels, for example ones based on AllSides ratings.
+2. Keep each news outlet entirely in either the training or the test set, so the model can't score well by recognising an outlet's style.
+3. Fit the vectorizer and scaler inside each fold.
+
+## Using your own data
+
+Replace `data/raw/articles.csv` with a file that has these two columns, then run `python src/train.py`:
+
+- `text`: the article
+- `bias`: `FAR_LEFT`, `LEFT`, `CENTER`, `RIGHT` or `FAR_RIGHT`
+
+If the file is missing, the synthetic dataset is generated again.
+
+## Project structure
 
 ```
-political-bias-detector/
-├── data/
-│   └── raw/
-│       └── articles.csv           # Dataset (auto-generated if missing)
+├── data/raw/articles.csv       # 500 synthetic texts, 100 per class
+├── models/                     # Trained models and the confusion matrix
+├── notebooks/exploration.ipynb # Exploratory plots
 ├── src/
-│   ├── preprocess.py              # Dataset generation/loading
-│   ├── features.py                # Feature extraction (6 types)
-│   ├── train.py                   # Model training (5 models)
-│   ├── evaluate.py                # Evaluation & cross-validation
-│   └── predict.py                 # Prediction & CLI interface
-├── models/
-│   ├── logistic_regression.pkl
-│   ├── linear_svc.pkl
-│   ├── multinomial_nb.pkl
-│   ├── xgboost.pkl
-│   ├── voting_ensemble.pkl
-│   ├── feature_extractor.pkl
-│   ├── label_encoder.pkl
-│   └── confusion_matrix.png
-├── notebooks/
-│   └── exploration.ipynb          # Exploratory analysis
-├── tests/
-│   └── test_features.py           # Unit tests
-├── requirements.txt               # Python dependencies
-└── README.md                      # This file
-```
-
-## Feature Engineering Details
-
-### Feature Combination
-
-All features are combined using scipy's sparse hstack:
-1. **TF-IDF features** (5,000 sparse features) - kept sparse for efficiency
-2. **Hand-crafted features** (35 dense features) - scaled with MaxAbsScaler
-3. **Total: ~5,035 features per article**
-
-### Feature Scaling
-
-- TF-IDF features: Built-in normalization via TfidfVectorizer
-- Hand-crafted features: MaxAbsScaler for scaling to [-1, 1] range
-- Preserves sparsity of TF-IDF features
-
-## Model Architecture
-
-### Individual Models
-
-| Model | Type | Key Parameters | Use Case |
-|-------|------|-----------------|----------|
-| Logistic Regression | Linear | C=1.0, balanced | Fast baseline, interpretable |
-| LinearSVC | SVM | class_weight='balanced' | Margin-based classification |
-| Multinomial NB | Probabilistic | alpha=0.1 | TF-IDF specialized |
-| XGBoost | Tree Ensemble | 200 trees, lr=0.1 | Complex feature interactions |
-| Ensemble | Meta | Soft voting, weights: 3,4,1,3 | Combines all strengths |
-
-### Ensemble Strategy
-
-Uses soft voting with weighted predictions:
-- Logistic Regression: weight 3
-- LinearSVC: weight 4 (most confident)
-- MultinomialNB: weight 1 (specialized view)
-- XGBoost: weight 3
-
-Soft voting averages probability distributions, better calibrated than hard voting.
-
-## Performance Metrics
-
-### Evaluation Methodology
-- **Stratified 5-fold cross-validation** maintains class balance in each fold
-- **Accuracy**: Overall correctness
-- **F1-macro**: Average F1 score across all classes (handles imbalance)
-- **Per-class F1**: Detailed performance on each bias category
-
-### Confidence Threshold
-- Default threshold: 0.5
-- If max predicted probability < threshold, prediction marked as UNCERTAIN
-- Improves precision by avoiding low-confidence predictions
-
-### Short Article Warning
-- Articles < 100 words trigger warning
-- Indicates prediction may be less reliable due to limited text
-
-## Example Usage Walkthrough
-
-```python
-# 1. Train models
-python src/train.py
-
-# 2. Evaluate on test data
-python src/evaluate.py
-
-# 3. Run tests
-pytest tests/ -v
-
-# 4. Predict on new article
-python src/predict.py --text "The government must secure our borders \
-immediately and stop the invasion of illegal aliens destroying our great nation."
-```
-
-**Expected output for right-leaning text:**
-```json
-{
-  "prediction": "RIGHT",
-  "confidence": 0.75,
-  "uncertain": false,
-  "breakdown": {
-    "FAR_LEFT": 0.01,
-    "LEFT": 0.05,
-    "CENTER": 0.08,
-    "RIGHT": 0.75,
-    "FAR_RIGHT": 0.11
-  },
-  "warning": null
-}
-```
-
-## Dataset
-
-### Synthetic Dataset (Default)
-- 500 articles total (100 per class)
-- Auto-generated with specific vocabulary patterns:
-  - FAR_LEFT: systemic racism, climate crisis, equity, reproductive rights
-  - LEFT: progressive, regulation, healthcare, workers rights
-  - CENTER: balanced language, policy-focused, factual reporting
-  - RIGHT: free market, border security, big government, law and order
-  - FAR_RIGHT: invasion, regime, destroy, patriot, extreme language
-
-### Real Dataset (Optional)
-Replace `data/raw/articles.csv` with real data containing:
-- `text`: Article content
-- `bias`: Label (FAR_LEFT, LEFT, CENTER, RIGHT, FAR_RIGHT)
-
-## Troubleshooting
-
-### Model files not found error
-```
-FileNotFoundError: [models/voting_ensemble.pkl] not found
-```
-**Solution:** Run `python src/train.py` to train models first
-
-### Spacy model error
-```
-OSError: [E050] Can't find model "en_core_web_sm"
-```
-**Solution:** Run `python -m spacy download en_core_web_sm`
-
-### Out of memory with large datasets
-- Reduce max_features in TfidfVectorizer (in features.py)
-- Process articles in batches
-- Consider using a server with more RAM
-
-### Predictions too uncertain
-- Lower confidence_threshold (e.g., `--threshold 0.3`)
-- Train on more diverse data
-- Check article length (< 100 words is flagged)
-
-## Advanced Usage
-
-### Custom confidence threshold:
-```bash
-python src/predict.py --text "..." --threshold 0.6
-```
-
-### Make predictions programmatically:
-```python
-from src.predict import BiasPredictor
-
-predictor = BiasPredictor(model_dir='models')
-result = predictor.predict("Your article text", confidence_threshold=0.5)
-print(result['prediction'])
-print(result['breakdown'])
-```
-
-### Remove uncertain predictions:
-```python
-result = predictor.predict(text)
-if not result['uncertain']:
-    print(f"Confident prediction: {result['prediction']}")
-```
-
-### Access individual model predictions:
-```python
-from train import ModelTrainer
-
-trainer = ModelTrainer()
-trainer.load_models()
-
-# Get each model's prediction
-for name, model in trainer.models.items():
-    pred = model.predict(features)
-    print(f"{name}: {pred}")
-```
-
-## Citation
-
-If you use this project, please cite:
-
-```
-@software{political_bias_detector,
-  title={Political Bias Detector},
-  author={Your Name},
-  year={2024},
-  url={https://github.com/your-repo/political-bias-detector}
-}
+│   ├── preprocess.py           # Loads the dataset or generates it
+│   ├── features.py             # Feature extraction
+│   ├── train.py                # Trains and saves the models
+│   ├── evaluate.py             # Cross-validation and reports
+│   ├── predict.py              # Predictions from the command line or Python
+│   └── llm_predict.py          # Gemini second opinion
+├── tests/test_features.py
+└── requirements.txt
 ```
 
 ## License
 
-MIT License - feel free to use for research and commercial projects
-
-## Contributing
-
-Contributions welcome! Areas for improvement:
-- Real dataset integration (using AllSides or similar)
-- More sophisticated feature engineering
-- Deep learning experiments (though keeping classical ML as baseline)
-- Multi-language support
-- Real-time prediction API (FastAPI/Flask)
-
----
-
-**Created:** 2024  
-**Python:** 3.8+  
-**ML Framework:** scikit-learn, XGBoost (Classical ML only)
+MIT License. Free to use for research and commercial projects.
